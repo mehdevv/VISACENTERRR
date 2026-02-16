@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { GiveawayEntry } from '@/components/entry-form';
 import { EntriesTable } from '@/components/entries-table';
 import { WinnerPicker } from '@/components/winner-picker';
+import { PrizeManager, Prize } from '@/components/prize-manager';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ArrowLeft, Trash2, Users, Clock, TrendingUp, Lock } from 'lucide-react';
@@ -23,7 +24,9 @@ export default function AdminDashboard() {
   const [passcode, setPasscode] = useState('');
   const [passcodeError, setPasscodeError] = useState(false);
 
-  // Check sessionStorage on mount
+  // Prize state
+  const [selectedPrize, setSelectedPrize] = useState<Prize | null>(null);
+
   useEffect(() => {
     const stored = sessionStorage.getItem('admin_auth');
     if (stored === 'true') {
@@ -31,7 +34,6 @@ export default function AdminDashboard() {
     }
   }, []);
 
-  // Subscribe to Firestore entries once authenticated
   useEffect(() => {
     if (!isAuthenticated) return;
 
@@ -145,7 +147,7 @@ export default function AdminDashboard() {
               </Link>
               <div>
                 <h1 className="text-xl font-bold text-gray-900">Admin Dashboard</h1>
-                <p className="text-sm text-gray-500">Manage giveaway entries</p>
+                <p className="text-sm text-gray-500">Manage giveaway entries & prizes</p>
               </div>
             </div>
             {entries.length > 0 && (
@@ -215,19 +217,24 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            <div className="grid gap-6 lg:grid-cols-3">
-              <div className="lg:col-span-2">
-                <EntriesTable
-                  entries={entries}
-                  searchQuery={searchQuery}
-                  onSearchChange={setSearchQuery}
-                />
-              </div>
-              <div className="lg:col-span-1">
-                <div className="sticky top-6">
-                  <WinnerPicker entries={entries} />
-                </div>
-              </div>
+            {/* Entries Table */}
+            <EntriesTable
+              entries={entries}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+            />
+
+            {/* Prizes + Winner Picker side by side */}
+            <div className="grid gap-6 lg:grid-cols-2">
+              <PrizeManager
+                selectedPrizeId={selectedPrize?.id || null}
+                onSelectPrize={setSelectedPrize}
+              />
+              <WinnerPicker
+                entries={entries}
+                selectedPrize={selectedPrize}
+                onPrizeWon={() => setSelectedPrize(null)}
+              />
             </div>
           </div>
         )}

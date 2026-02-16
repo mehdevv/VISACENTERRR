@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,6 +16,8 @@ export interface GiveawayEntry {
   timestamp: number;
 }
 
+const COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes
+
 export function EntryForm() {
   const [formData, setFormData] = useState({
     name: '',
@@ -25,6 +27,26 @@ export function EntryForm() {
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [cooldownRemaining, setCooldownRemaining] = useState(0);
+
+  // Check cooldown on mount and tick every second
+  useEffect(() => {
+    const checkCooldown = () => {
+      const lastSubmit = localStorage.getItem('giveaway_last_submit');
+      if (lastSubmit) {
+        const elapsed = Date.now() - parseInt(lastSubmit, 10);
+        if (elapsed < COOLDOWN_MS) {
+          setCooldownRemaining(COOLDOWN_MS - elapsed);
+        } else {
+          setCooldownRemaining(0);
+        }
+      }
+    };
+
+    checkCooldown();
+    const timer = setInterval(checkCooldown, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
@@ -63,6 +85,10 @@ export function EntryForm() {
         createdAt: serverTimestamp(),
       });
 
+      // Save cooldown timestamp
+      localStorage.setItem('giveaway_last_submit', Date.now().toString());
+      setCooldownRemaining(COOLDOWN_MS);
+
       setSubmitted(true);
       setFormData({ name: '', email: '', phone: '' });
       setErrors({});
@@ -77,6 +103,40 @@ export function EntryForm() {
       setIsSubmitting(false);
     }
   };
+
+  const formatTime = (ms: number) => {
+    const totalSec = Math.ceil(ms / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return `${min}:${sec.toString().padStart(2, '0')}`;
+  };
+
+  // Cooldown screen
+  if (cooldownRemaining > 0 && !submitted) {
+    return (
+      <div className="w-full max-w-md">
+        <div className="bg-white rounded-xl border border-gray-200 p-8 text-center shadow-sm">
+          <div className="mb-4 flex justify-center">
+            <div className="rounded-full bg-amber-100 p-3">
+              <Loader2 className="h-6 w-6 text-amber-600" />
+            </div>
+          </div>
+          <h2 className="mb-2 text-xl font-bold text-gray-900">
+            لقد سجّلت بالفعل ⏳
+          </h2>
+          <p className="text-gray-500">
+            يمكنك التسجيل مرة أخرى بعد
+          </p>
+          <p className="text-3xl font-bold text-green-700 mt-3 font-mono">
+            {formatTime(cooldownRemaining)}
+          </p>
+          <p className="text-gray-400 text-sm mt-3">
+            You can enter again after the time above.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (submitted) {
     return (

@@ -2,14 +2,19 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { GiveawayEntry } from './entry-form';
+import { Prize } from './prize-manager';
 import { Button } from '@/components/ui/button';
-import { Sparkles, Trophy, Maximize2, X } from 'lucide-react';
+import { Sparkles, Trophy, Maximize2, X, Gift, CheckCircle } from 'lucide-react';
+import { db } from '@/lib/firebase';
+import { doc, updateDoc } from 'firebase/firestore';
 
 interface WinnerPickerProps {
   entries: GiveawayEntry[];
+  selectedPrize: Prize | null;
+  onPrizeWon?: () => void;
 }
 
-export function WinnerPicker({ entries }: WinnerPickerProps) {
+export function WinnerPicker({ entries, selectedPrize, onPrizeWon }: WinnerPickerProps) {
   const [winner, setWinner] = useState<GiveawayEntry | null>(null);
   const [isSpinning, setIsSpinning] = useState(false);
   const [displayedName, setDisplayedName] = useState<string | null>(null);
@@ -17,12 +22,31 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
   const [showConfetti, setShowConfetti] = useState(false);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
   }, []);
+
+  // Reset when prize changes
+  useEffect(() => {
+    setWinner(null);
+    setDisplayedName(null);
+    setShowConfetti(false);
+  }, [selectedPrize?.id]);
+
+  const saveWinnerToPrize = async (winnerEntry: GiveawayEntry) => {
+    if (!selectedPrize) return;
+    try {
+      await updateDoc(doc(db, 'prizes', selectedPrize.id), {
+        winnerId: winnerEntry.id,
+        winnerName: winnerEntry.name,
+      });
+      onPrizeWon?.();
+    } catch (err) {
+      console.error('Error saving winner:', err);
+    }
+  };
 
   const pickWinner = useCallback(() => {
     if (entries.length === 0 || isSpinning) return;
@@ -35,24 +59,25 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
     let tick = 0;
     const totalTicks = 30;
 
-    intervalRef.current = setInterval(() => {
+    const runTick = () => {
       const randomEntry = entries[Math.floor(Math.random() * entries.length)];
       setDisplayedName(randomEntry.name);
       tick++;
 
-      // Slow down near the end by increasing interval
       if (tick >= totalTicks) {
-        if (intervalRef.current) clearInterval(intervalRef.current);
         setDisplayedName(finalWinner.name);
         setWinner(finalWinner);
         setIsSpinning(false);
         setShowConfetti(true);
-
-        // Hide confetti after a while
         setTimeout(() => setShowConfetti(false), 5000);
+      } else {
+        const delay = tick < 15 ? 60 : tick < 22 ? 120 : tick < 27 ? 200 : 350;
+        intervalRef.current = setTimeout(runTick, delay);
       }
-    }, tick < 15 ? 60 : tick < 22 ? 120 : tick < 27 ? 200 : 350);
-  }, [entries, isSpinning]);
+    };
+
+    runTick();
+  }, [entries, isSpinning, selectedPrize]);
 
   const openFullscreen = () => {
     setIsFullscreen(true);
@@ -63,11 +88,18 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
 
   const closeFullscreen = () => {
     setIsFullscreen(false);
-    if (intervalRef.current) clearInterval(intervalRef.current);
+    if (intervalRef.current) clearTimeout(intervalRef.current);
     setIsSpinning(false);
+    setWinner(null);
+    setDisplayedName(null);
   };
 
-  // ── Confetti Particles ──
+  const confirmWinner = async () => {
+    if (!winner) return;
+    await saveWinnerToPrize(winner);
+    closeFullscreen();
+  };
+
   const ConfettiParticles = () => (
     <div className="fixed inset-0 pointer-events-none z-[60] overflow-hidden">
       {[...Array(60)].map((_, i) => {
@@ -78,7 +110,6 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
         const colors = ['#1B7A3D', '#C5303C', '#F59E0B', '#3B82F6', '#8B5CF6', '#EC4899', '#FFFFFF'];
         const color = colors[i % colors.length];
         const rotation = Math.random() * 360;
-
         return (
           <div
             key={i}
@@ -100,24 +131,35 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
     </div>
   );
 
-  // ── Fullscreen Overlay ──
+  const noPrize = !selectedPrize;
+  const disabled = entries.length === 0 || isSpinning || noPrize;
+
+  // ── Fullscreen ──
   if (isFullscreen) {
     return (
       <>
         {showConfetti && <ConfettiParticles />}
         <div className="fixed inset-0 z-50 bg-gray-900 flex flex-col items-center justify-center">
-          {/* Close button */}
-          <button
-            onClick={closeFullscreen}
-            className="absolute top-6 right-6 text-white/40 hover:text-white transition-colors"
-          >
-            <X className="h-8 w-8" />
-          </button>
+          {/* Close button — only show if no winner yet */}
+          {!winner && (
+            <button
+              onClick={closeFullscreen}
+              className="absolute top-6 right-6 text-white/40 hover:text-white transition-colors"
+            >
+              <X className="h-8 w-8" />
+            </button>
+          )}
 
-          {/* Logo */}
-          <img src="/visa.png" alt="VISA Centre" className="h-16 mb-8 opacity-60" />
+          <img src="/visa.png" alt="VISA Centre" className="h-16 mb-6 opacity-60" />
 
-          {/* Main display area */}
+          {/* Prize badge */}
+          {selectedPrize && (
+            <div className="mb-6 flex items-center gap-2 bg-white/10 rounded-full px-5 py-2">
+              <Gift className="h-4 w-4 text-amber-400" />
+              <span className="text-white font-semibold">{selectedPrize.name}</span>
+            </div>
+          )}
+
           <div className="text-center px-6 w-full max-w-2xl">
             {!displayedName && !winner && !isSpinning && (
               <div className="mb-12">
@@ -127,7 +169,6 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
               </div>
             )}
 
-            {/* Spinning / Winner display */}
             {(displayedName || isSpinning) && (
               <div className="mb-12">
                 <p className="text-gray-400 text-sm uppercase tracking-widest mb-4">
@@ -141,7 +182,6 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
                     }`}>
                     {displayedName}
                   </h2>
-
                   {winner && !isSpinning && (
                     <div className="mt-6 space-y-1">
                       <p className="text-gray-400">{winner.email}</p>
@@ -149,7 +189,6 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
                     </div>
                   )}
                 </div>
-
                 {winner && !isSpinning && (
                   <div className="mt-6 flex items-center justify-center gap-2">
                     <Sparkles className="h-5 w-5 text-amber-400" />
@@ -160,34 +199,55 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
               </div>
             )}
 
-            {/* Action button */}
-            <Button
-              onClick={pickWinner}
-              disabled={entries.length === 0 || isSpinning}
-              size="lg"
-              className="h-14 px-12 rounded-xl bg-green-700 text-white text-lg font-bold hover:bg-green-600 disabled:opacity-30 transition-all"
-            >
-              {isSpinning ? (
-                <span className="flex items-center gap-3">
-                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Picking...
-                </span>
-              ) : winner ? (
-                'Pick Again'
-              ) : (
-                <span className="flex items-center gap-2">
-                  <Sparkles className="h-5 w-5" />
-                  Pick Winner
-                </span>
-              )}
-            </Button>
+            {/* Action buttons */}
+            {winner && !isSpinning ? (
+              <div className="flex items-center gap-4">
+                <Button
+                  onClick={pickWinner}
+                  variant="outline"
+                  size="lg"
+                  className="h-14 px-8 rounded-xl border-gray-600 text-gray-300 text-lg font-bold hover:bg-gray-800 transition-all"
+                >
+                  Pick Again
+                </Button>
+                <Button
+                  onClick={confirmWinner}
+                  size="lg"
+                  className="h-14 px-12 rounded-xl bg-green-700 text-white text-lg font-bold hover:bg-green-600 transition-all flex items-center gap-2"
+                >
+                  <CheckCircle className="h-5 w-5" />
+                  Done — Confirm Winner
+                </Button>
+              </div>
+            ) : (
+              <Button
+                onClick={pickWinner}
+                disabled={disabled}
+                size="lg"
+                className="h-14 px-12 rounded-xl bg-green-700 text-white text-lg font-bold hover:bg-green-600 disabled:opacity-30 transition-all"
+              >
+                {isSpinning ? (
+                  <span className="flex items-center gap-3">
+                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Picking...
+                  </span>
+                ) : noPrize ? (
+                  'Select a Prize First'
+                ) : (
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="h-5 w-5" />
+                    Pick Winner
+                  </span>
+                )}
+              </Button>
+            )}
           </div>
         </div>
       </>
     );
   }
 
-  // ── Inline (small) version ──
+  // ── Inline version ──
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -203,6 +263,19 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
           <Maximize2 className="h-4 w-4" />
         </button>
       </div>
+
+      {/* Selected prize indicator */}
+      {selectedPrize ? (
+        <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+          <Gift className="h-4 w-4 text-green-700" />
+          <span className="text-sm font-medium text-green-800">Drawing for: {selectedPrize.name}</span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          <Gift className="h-4 w-4 text-amber-600" />
+          <span className="text-sm text-amber-700">Select a prize from the list to start</span>
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
         <div className="p-5 text-center">
@@ -223,9 +296,11 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
               </div>
             ) : (
               <p className="text-sm opacity-60">
-                {entries.length === 0
-                  ? 'No entries to pick from'
-                  : 'Click below to pick a winner'}
+                {noPrize
+                  ? 'Select a prize first'
+                  : entries.length === 0
+                    ? 'No entries to pick from'
+                    : 'Click below to pick a winner'}
               </p>
             )}
           </div>
@@ -243,7 +318,7 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
       <div className="grid grid-cols-2 gap-3">
         <Button
           onClick={pickWinner}
-          disabled={entries.length === 0 || isSpinning}
+          disabled={disabled}
           size="lg"
           className="h-11 rounded-lg bg-green-700 text-white font-semibold hover:bg-green-800 disabled:opacity-40 transition-colors"
         >
@@ -252,6 +327,8 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
               <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
               Spinning...
             </span>
+          ) : noPrize ? (
+            'No Prize'
           ) : entries.length === 0 ? (
             'No Entries'
           ) : (
@@ -260,7 +337,7 @@ export function WinnerPicker({ entries }: WinnerPickerProps) {
         </Button>
         <Button
           onClick={openFullscreen}
-          disabled={entries.length === 0}
+          disabled={entries.length === 0 || noPrize}
           variant="outline"
           size="lg"
           className="h-11 rounded-lg border-gray-300 text-gray-700 font-semibold hover:bg-gray-50 disabled:opacity-40 transition-colors"
